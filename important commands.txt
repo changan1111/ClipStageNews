@@ -1,0 +1,16 @@
+cd /Users/Shared/ClipStage/clipstage-fcp-drag
+cat > setup-electron.sh <<'EOF'
+#!/bin/bash
+cd "$(dirname "$0")"
+[ -f node_modules/electron/path.txt ] && [ -d node_modules/electron/dist ] && exit 0
+V=$(node -p "require('./node_modules/electron/package.json').version")
+Z=$(find ~/Library/Caches/electron -name "electron-v$V-darwin-arm64.zip" 2>/dev/null | head -1)
+if [ -z "$Z" ]; then curl -L --fail -o /tmp/electron.zip "https://github.com/electron/electron/releases/download/v$V/electron-v$V-darwin-arm64.zip" && Z=/tmp/electron.zip; fi
+rm -rf node_modules/electron/dist && mkdir -p node_modules/electron/dist
+ditto -x -k "$Z" node_modules/electron/dist
+printf "Electron.app/Contents/MacOS/Electron" > node_modules/electron/path.txt
+xattr -cr node_modules/electron/dist
+EOF
+chmod +x setup-electron.sh
+npm pkg set scripts.prestart="./setup-electron.sh"
+npm start
