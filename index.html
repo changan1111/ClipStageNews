@@ -861,6 +861,9 @@ mark {
 .star-badge.tier3 { color: #ff8c00; }   /* ★★★     — staged 15+× */
 .clip-name .star-badge { margin-left: 5px; }
 .list-col.stars { font-size: 11px; color: var(--accent); }
+
+/* ══════════════════════════════════════════════════════
+   DARK / MIDNIGHT THEMES
    Toggle body.dark to switch palette
    ══════════════════════════════════════════════════════ */
 body.dark {
@@ -1081,6 +1084,146 @@ kbd {
 }
 .clip-card:hover .play-btn, .list-row:hover .play-btn { opacity: 1; }
 
+/* ══════════════════════════════════════════════════════════════════════════
+   UI POLISH  (v5.1) - visual refresh, on-demand thumbnail placeholders, hover-scrub
+   Everything below only overrides / extends the rules above; colours still come from the
+   theme variables, so light / dark / midnight all pick it up.
+   ══════════════════════════════════════════════════════════════════════════ */
+:root {
+  --r-sm: 8px; --r-md: 12px; --r-lg: 16px;
+  --shadow-sm: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  --shadow-md: 0 8px 20px -6px rgba(16,24,40,.16), 0 3px 8px -3px rgba(16,24,40,.10);
+  --shadow-lg: 0 24px 60px -12px rgba(16,24,40,.35);
+  --sk1: #e6eaf1; --sk2: #f4f6fa;                  /* skeleton shimmer colours */
+  --ease: cubic-bezier(.2,.7,.2,1);
+}
+body.dark     { --sk1: #00235a; --sk2: #003285; --shadow-sm: 0 1px 2px rgba(0,0,0,.4); --shadow-md: 0 10px 24px -8px rgba(0,0,0,.6); }
+body.midnight { --sk1: #15151f; --sk2: #20202e; --shadow-sm: 0 1px 2px rgba(0,0,0,.5); --shadow-md: 0 10px 24px -8px rgba(0,0,0,.7); }
+
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; letter-spacing: -0.003em; }
+::selection { background: var(--accent-border); }
+button, select, input { transition: border-color .15s var(--ease), background .15s var(--ease), color .15s var(--ease), box-shadow .15s var(--ease), transform .15s var(--ease); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* header + search */
+.header { background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: saturate(160%) blur(10px);
+          box-shadow: 0 1px 0 var(--border), 0 6px 18px -12px rgba(16,24,40,.25); padding: 12px 24px; position: relative; z-index: 20; }
+#searchInput { border-radius: 999px; border-width: 1.5px; background: var(--bg); box-shadow: var(--shadow-sm); padding-left: 48px; }
+#searchInput:focus { box-shadow: 0 0 0 4px var(--accent-dim), var(--shadow-sm); }
+.search-wrap svg { left: 18px; }
+.view-toggle { border-radius: var(--r-sm); background: var(--bg); padding: 2px; gap: 2px; }
+.view-btn { border-radius: 6px; padding: 6px 10px; }
+.view-btn:hover:not(.active) { background: var(--surface2); color: var(--text-bright); }
+.view-btn.active { background: var(--accent); color: #fff; box-shadow: var(--shadow-sm); }
+.theme-btn, .filter-btn, #logoutBtn { border-radius: var(--r-sm); background: var(--bg); }
+.theme-btn:hover, .filter-btn:hover, #logoutBtn:hover { box-shadow: var(--shadow-sm); transform: translateY(-1px); }
+#editorSelect { border-radius: var(--r-sm); }
+#stageBtn { border-radius: var(--r-sm); background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #ff7a00)); color: #fff; border: 0; box-shadow: 0 6px 16px -6px var(--accent); }
+#stageBtn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 22px -8px var(--accent); }
+#stageBtn:active { transform: translateY(0); }
+.sel-pill { border-radius: 999px; }
+
+/* panels */
+.results-panel { padding: 18px 24px 28px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.results-panel::-webkit-scrollbar { width: 8px; }
+.results-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+.results-meta { letter-spacing: .02em; text-transform: uppercase; font-size: 10.5px; }
+.facet-card, .filter-panel { border-radius: var(--r-md); box-shadow: var(--shadow-sm); }
+.facet-chip { border-radius: 999px; }
+.pager button, .pager select { border-radius: var(--r-sm); }
+.staging-panel { box-shadow: -10px 0 30px -20px rgba(16,24,40,.35); }
+.staging-card { border-radius: var(--r-md); }
+
+/* ── GRID CARDS ── */
+.results-grid { grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 18px; }
+.clip-card { border-radius: var(--r-lg); border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+             box-shadow: var(--shadow-sm); transition: transform .22s var(--ease), box-shadow .22s var(--ease), border-color .15s; }
+.clip-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); border-color: var(--accent-border); }
+.clip-card.selected { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), var(--shadow-md); }
+.clip-thumb { position: relative; border-bottom: 0; background: var(--sk1); }
+.clip-thumb::after { content: ''; position: absolute; inset: auto 0 0 0; height: 46%; pointer-events: none; z-index: 1;
+                     background: linear-gradient(to top, rgba(0,0,0,.45), transparent); opacity: .85; transition: opacity .2s; }
+.clip-thumb img, .list-thumb img { opacity: 0; transition: opacity .35s var(--ease), transform .5s var(--ease); }
+.clip-thumb.loaded img, .list-thumb.loaded img { opacity: 1; }
+.clip-card:hover .clip-thumb.loaded img { transform: scale(1.04); }
+.clip-thumb.scrubbing img { transform: none !important; }
+.clip-thumb.scrubbing::after { opacity: .5; }
+.clip-thumb:not(.loaded)::after { opacity: 0; }
+.clip-thumb.failed .dur-badge { background: var(--surface2); color: var(--text); }
+.clip-thumb .no-thumb, .list-thumb .no-thumb { color: var(--muted); opacity: .5; font-size: 30px; }
+
+/* skeleton shimmer while an on-demand thumbnail is being made */
+.clip-thumb:not(.loaded):not(.failed), .list-thumb:not(.loaded):not(.failed) {
+  background: linear-gradient(100deg, var(--sk1) 30%, var(--sk2) 50%, var(--sk1) 70%) 0 0 / 250% 100%;
+  animation: cs-shimmer 1.3s linear infinite;
+}
+@keyframes cs-shimmer { to { background-position: -150% 0; } }
+
+.dur-badge { position: absolute; left: 8px; bottom: 8px; z-index: 2; padding: 2px 7px; border-radius: 6px;
+             background: rgba(10,14,20,.72); color: #fff; backdrop-filter: blur(4px);
+             font: 600 10.5px/1.5 'Space Mono', monospace; letter-spacing: .02em; transition: opacity .15s; pointer-events: none; }
+.clip-thumb.scrubbing .dur-badge { opacity: 0; }
+
+.clip-check { top: 10px; right: 10px; width: 22px; height: 22px; border-radius: 50%; z-index: 4; opacity: 0; transform: scale(.85);
+              border: 1.5px solid rgba(0,0,0,.18); background: rgba(255,255,255,.92); box-shadow: 0 2px 8px rgba(0,0,0,.28); }
+.clip-card:hover .clip-check, .clip-card.selected .clip-check { opacity: 1; transform: scale(1); }
+.clip-card.selected .clip-check { background: var(--accent); border-color: #fff; }
+.clip-card.selected .clip-check svg, .list-row.selected .list-check svg { stroke: #fff; }
+.edit-btn { z-index: 4; border-radius: 8px; }
+.clip-info { padding: 12px 14px 13px; }
+.clip-name { font-size: 12.5px; font-weight: 600; line-height: 1.38; margin-bottom: 5px; padding-right: 0;
+             display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.clip-path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; opacity: .6; }
+.clip-meta { border-top-style: dashed; padding-top: 9px; gap: 6px 10px; }
+.clip-meta-val { font-size: 10px; }
+
+/* play button (now sits on the thumbnail) */
+.play-btn { left: auto; right: 10px; bottom: 10px; top: auto; width: 34px; height: 34px; font-size: 12px; padding: 0 0 0 2px;
+            transform: scale(.8); border-radius: 50%; border: 0; color: #fff; cursor: pointer; z-index: 5;
+            background: color-mix(in srgb, var(--accent) 88%, #000); box-shadow: 0 6px 18px rgba(0,0,0,.4);
+            opacity: 0; transition: opacity .15s, transform .2s var(--ease), background .15s; }
+.clip-card:hover .play-btn, .list-row:hover .play-btn { opacity: 1; transform: scale(1); }
+.play-btn:hover { background: var(--accent); transform: scale(1.12) !important; }
+.list-thumb .play-btn { width: 22px; height: 22px; right: 4px; bottom: 4px; font-size: 8px; padding: 0 0 0 1px; }
+
+/* ── LIST ROWS ── */
+.results-list { gap: 6px; }
+.list-row { border-radius: var(--r-md); padding: 8px 14px; box-shadow: var(--shadow-sm); transition: transform .18s var(--ease), box-shadow .18s var(--ease), border-color .15s, background .15s; }
+.list-row:hover { transform: translateX(2px); box-shadow: var(--shadow-md); border-color: var(--accent-border); }
+.list-row.selected { box-shadow: 0 0 0 2px var(--accent); }
+.list-thumb { position: relative; border-radius: 8px; border: 0; background: var(--sk1); }
+.list-check { border-radius: 50%; width: 18px; height: 18px; }
+.list-name { font-weight: 600; }
+.list-table-head { border-radius: var(--r-sm); }
+
+/* ── HOVER SCRUB ── */
+.scrub-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; background-repeat: no-repeat; opacity: 0; transition: opacity .12s; }
+.scrub-layer.on { opacity: 1; }
+.scrub-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 3; pointer-events: none; background: rgba(255,255,255,.28); opacity: 0; transition: opacity .12s; }
+.scrub-bar i { display: block; height: 100%; width: 0; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.scrub-time { position: absolute; left: 8px; bottom: 9px; z-index: 3; padding: 2px 7px; border-radius: 6px; pointer-events: none; opacity: 0;
+              background: rgba(10,14,20,.78); color: #fff; font: 600 10.5px/1.5 'Space Mono', monospace; transition: opacity .12s; }
+.scrub-hint { position: absolute; top: 7px; left: 8px; z-index: 3; pointer-events: none; opacity: 0; font-size: 10px; color: #fff;
+              background: rgba(10,14,20,.6); padding: 1px 6px; border-radius: 6px; transition: opacity .12s; }
+.scrubbing .scrub-bar, .scrubbing .scrub-time { opacity: 1; }
+.scrubbing.scrub-wait .scrub-hint { opacity: 1; }
+.list-thumb .scrub-time, .list-thumb .scrub-hint, .list-thumb .dur-badge { display: none; }
+.list-thumb .scrub-bar { height: 2px; }
+
+/* ── OVERLAYS ── */
+#playerModal { background: rgba(6,10,16,.82); backdrop-filter: blur(14px) saturate(120%); }
+#playerWrap { border-radius: var(--r-lg); box-shadow: var(--shadow-lg), 0 0 0 1px rgba(255,255,255,.08); }
+#playerTitle { font-size: 13px; font-weight: 500; opacity: .85; margin-top: 14px; }
+#playerClose { top: 12px; right: 12px; background: rgba(0,0,0,.55); backdrop-filter: blur(6px); transition: background .15s, transform .15s; }
+#playerClose:hover { background: rgba(255,255,255,.25); transform: rotate(90deg); }
+.notes-box, .login-box { border-radius: var(--r-lg); box-shadow: var(--shadow-lg); }
+.notes-box textarea, .login-box input, .login-box select, .auth-gate .login-box input { border-radius: var(--r-sm); }
+.login-box button, .notes-actions button { border-radius: var(--r-sm); }
+#toast { border-radius: 999px; box-shadow: var(--shadow-md); backdrop-filter: blur(10px); padding: 10px 20px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
 
 </style>
 <body>
@@ -1580,12 +1723,14 @@ authForm.addEventListener('submit', async event => {
 });
 
 // ── VIDEO PLAYER ──────────────────────────────────────────────────────────────
-function playClip(uid, filename) {
+function playClip(uid, filename, start) {
   const modal = document.getElementById('playerModal');
   const video = document.getElementById('playerVideo');
-  document.getElementById('playerTitle').textContent = filename;
+  const t = Math.max(0, Math.floor(Number(start) || 0));
+  const mm = Math.floor(t / 60), ss = String(t % 60).padStart(2, '0');
+  document.getElementById('playerTitle').textContent = t ? `${filename}  ·  from ${mm}:${ss}` : filename;
   video.onerror = () => showToast('Preview unavailable — too many previews are playing, or the file is offline', 'error');
-  video.src = `${API}/stream/${uid}`;
+  video.src = `${API}/stream/${uid}${t ? '?start=' + t : ''}`;
   modal.classList.add('open');
 }
 function closePlayer() {
@@ -1610,17 +1755,17 @@ document.addEventListener('mouseover', function(e) {
   // to the row would float the button off in the corner of the metadata
   // columns instead of on the thumbnail.
   const isList = card.classList.contains('list-row');
-  const container = isList ? card.querySelector('.list-thumb') : card;
+  const container = card.querySelector(isList ? '.list-thumb' : '.clip-thumb');
   if (!container || container.querySelector('.play-btn')) return;
 
   const btn = document.createElement('button');
   btn.className = 'play-btn';
   btn.innerHTML = '&#9654;';
   btn.title = 'Play preview';
-  btn.style.cssText = isList
-    ? 'position:absolute;bottom:3px;right:3px;background:rgba(0,0,0,0.75);border:none;color:#fff;border-radius:50%;width:18px;height:18px;font-size:8px;cursor:pointer;z-index:3;display:flex;align-items:center;justify-content:center;padding:0;line-height:1;'
-    : 'position:absolute;bottom:6px;right:6px;background:rgba(0,0,0,0.75);border:none;color:#fff;border-radius:50%;width:32px;height:32px;font-size:15px;cursor:pointer;z-index:3;';
-  btn.onclick = function(ev) { ev.stopPropagation(); playClip(uid, fname); };
+  btn.onclick = function(ev) {
+    ev.stopPropagation();
+    playClip(uid, fname, parseFloat(card.dataset.scrubT) || 0);   // starts where the hover-scrub stopped
+  };
   container.style.position = 'relative';
   container.appendChild(btn);
 });
@@ -1881,6 +2026,24 @@ function thumbUrl(clip) {
   return null;
 }
 
+// Thumbnails are generated on demand (first request makes the JPEG), so a slow NAS can answer
+// 503 "busy" or take a few seconds. Show a shimmer meanwhile and retry twice before giving up.
+function thumbLoaded(img) {
+  if (img.parentNode) { img.parentNode.classList.remove('failed'); img.parentNode.classList.add('loaded'); }
+}
+function thumbError(img) {
+  const n = +img.dataset.try || 0;
+  const src = img.dataset.src || '';
+  if (n < 2 && src) {
+    img.dataset.try = n + 1;
+    setTimeout(() => { if (img.isConnected) img.src = src + (src.includes('?') ? '&' : '?') + 'r=' + (n + 1); }, 2500 * (n + 1));
+    return;
+  }
+  img.style.display = 'none';
+  if (img.parentNode) img.parentNode.classList.add('failed');
+  if (img.nextElementSibling) img.nextElementSibling.style.display = 'flex';
+}
+
 // ── STAR BADGE (use_count → visual tier) ──────────────────────────────────────
 function starBadge(use_count) {
   const n = use_count || 0;
@@ -2001,12 +2164,14 @@ function renderClipsRaw(clips) {
       card.dataset.path = clip.path;
       card.dataset.uid = clip.id || '';
       card.dataset.fname = clip.filename || '';
+      card.dataset.dur = clip.duration || '';
       card.innerHTML = `
         <div class="clip-thumb">
           ${tUrl
-            ? `<img src="${escapeHtml(tUrl)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`
+            ? `<img src="${escapeHtml(tUrl)}" data-src="${escapeHtml(tUrl)}" alt="" loading="lazy" decoding="async" onload="thumbLoaded(this)" onerror="thumbError(this)">`
             : ''}
           <span class="no-thumb" style="display:${tUrl ? 'none' : 'flex'}">🎬</span>
+          ${clip.duration ? `<span class="dur-badge">${escapeHtml(clip.duration)}</span>` : ''}
         </div>
         <div class="clip-check">
           <svg width="10" height="10" fill="none" stroke="#000" stroke-width="2.5" viewBox="0 0 24 24">
@@ -2073,10 +2238,11 @@ function renderClipsRaw(clips) {
       row.dataset.path = clip.path;
       row.dataset.uid = clip.id || '';
       row.dataset.fname = clip.filename || '';
+      row.dataset.dur = clip.duration || '';
       row.innerHTML = `
         <div class="list-thumb">
           ${tUrl
-            ? `<img src="${escapeHtml(tUrl)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`
+            ? `<img src="${escapeHtml(tUrl)}" data-src="${escapeHtml(tUrl)}" alt="" loading="lazy" decoding="async" onload="thumbLoaded(this)" onerror="thumbError(this)">`
             : ''}
           <span class="no-thumb" style="display:${tUrl ? 'none' : 'flex'}">🎬</span>
         </div>
@@ -2872,6 +3038,126 @@ async function checkConflictsBeforeStage(paths) {
   </div>
   <div id="playerTitle"></div>
 </div>
+
+<script>
+// ── HOVER SCRUB ─────────────────────────────────────────────────────────────
+// Hover a thumbnail and move the mouse left→right to flip through the clip. The server builds ONE
+// strip image per clip (SCRUB_FRAMES frames, see api.py) the first time you hover it; after
+// that scrubbing is instant and makes no more requests. The play button then starts the preview
+// from the spot you stopped at.
+(function () {
+  const N = 12;                                  // must equal SCRUB_FRAMES in api.py
+  const DWELL_MS = 180;                          // hover this long before we fetch anything
+  const strips = new Map();                      // uid -> {state:'loading'|'ready'|'none', url}
+  let active = null;                             // {thumb, card, uid, dur, layer, bar, time, timer}
+
+  const secs = d => { const m = /^(\d+):(\d{2}):(\d{2})$/.exec(d || ''); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : 0; };
+  const fmt = t => { t = Math.max(0, Math.floor(t)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+                     return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+
+  function remember(uid, entry) {                // keep at most 80 strips in memory
+    strips.set(uid, entry);
+    if (strips.size > 80) {
+      const oldest = strips.keys().next().value, o = strips.get(oldest);
+      if (o && o.url) URL.revokeObjectURL(o.url);
+      strips.delete(oldest);
+    }
+  }
+
+  async function ensureStrip(uid) {
+    const hit = strips.get(uid);
+    if (hit && hit.state !== 'loading') return hit;
+    if (hit) return hit.promise;
+    const entry = { state: 'loading', url: '' };
+    entry.promise = (async () => {
+      try {
+        const res = await fetch(`${API}/scrub/${uid}`);
+        if (res.ok) { entry.url = URL.createObjectURL(await res.blob()); entry.state = 'ready'; }
+        else if (res.status === 404) entry.state = 'none';      // unreadable / no duration: don't ask again
+        else { strips.delete(uid); return { state: 'retry' }; }  // 503 busy etc: try again on next hover
+      } catch (e) { strips.delete(uid); return { state: 'retry' }; }
+      return entry;
+    })();
+    remember(uid, entry);
+    return entry.promise;
+  }
+
+  function stop() {
+    if (!active) return;
+    clearTimeout(active.timer);
+    active.thumb.classList.remove('scrubbing', 'scrub-wait');
+    active.layer.remove(); active.bar.remove(); active.time.remove(); active.hint.remove();
+    active = null;
+  }
+
+  function paint(clientX) {
+    if (!active || !active.ready) return;
+    const r = active.thumb.getBoundingClientRect();
+    const x = Math.min(Math.max((clientX - r.left) / r.width, 0), 0.999);
+    const i = Math.floor(x * N);
+    active.layer.style.backgroundPosition = `${(i / (N - 1)) * 100}% 0`;
+    active.layer.classList.add('on');
+    active.bar.firstChild.style.width = (x * 100) + '%';
+    if (active.dur) {
+      const t = x * active.dur;
+      active.time.textContent = fmt(t);
+      active.card.dataset.scrubT = t.toFixed(1);
+      const pb = active.thumb.querySelector('.play-btn');
+      if (pb) pb.title = 'Play from ' + fmt(t);
+    }
+  }
+
+  document.addEventListener('mouseover', e => {
+    const thumb = e.target.closest && e.target.closest('.clip-thumb, .list-thumb');
+    if (!thumb || (active && active.thumb === thumb)) return;
+    stop();
+    const card = thumb.closest('.clip-card, .list-row');
+    const uid = card && card.dataset.uid;
+    if (!uid || !thumb.classList.contains('loaded')) return;      // nothing to scrub until the poster is there
+    card.dataset.scrubT = '';
+    const layer = Object.assign(document.createElement('div'), { className: 'scrub-layer' });
+    const bar = Object.assign(document.createElement('div'), { className: 'scrub-bar', innerHTML: '<i></i>' });
+    const time = Object.assign(document.createElement('div'), { className: 'scrub-time', textContent: '0:00' });
+    const hint = Object.assign(document.createElement('div'), { className: 'scrub-hint', textContent: 'loading preview…' });
+    thumb.append(layer, bar, time, hint);
+    thumb.classList.add('scrubbing');
+    active = { thumb, card, uid, dur: secs(card.dataset.dur), layer, bar, time, hint, ready: false, lastX: e.clientX, timer: 0 };
+    const me = active;
+    me.timer = setTimeout(async () => {
+      thumb.classList.add('scrub-wait');
+      const entry = await ensureStrip(uid);
+      if (active !== me) return;                                  // mouse already left
+      thumb.classList.remove('scrub-wait');
+      if (entry.state !== 'ready') return;
+      layer.style.backgroundImage = `url("${entry.url}")`;
+      layer.style.backgroundSize = `${N * 100}% 100%`;
+      me.ready = true;
+      paint(me.lastX);
+    }, DWELL_MS);
+  });
+
+  document.addEventListener('mousemove', e => {
+    if (!active) return;
+    if (e.target.closest && e.target.closest('.play-btn')) return;   // keep the time you stopped at
+    active.lastX = e.clientX;
+    paint(e.clientX);
+  }, { passive: true });
+
+  document.addEventListener('mouseout', e => {
+    if (active && !(e.relatedTarget && active.thumb.contains(e.relatedTarget))) stop();
+  });
+  window.addEventListener('blur', stop);
+
+  // Double-click a thumbnail to play the preview from the scrubbed spot (the two clicks cancel out
+  // on the selection checkbox, so the clip's selected state is unchanged).
+  document.addEventListener('dblclick', e => {
+    const thumb = e.target.closest && e.target.closest('.clip-thumb, .list-thumb');
+    const card = thumb && thumb.closest('.clip-card, .list-row');
+    if (!card || !card.dataset.uid) return;
+    playClip(card.dataset.uid, card.dataset.fname, parseFloat(card.dataset.scrubT) || 0);
+  });
+})();
+</script>
 <script src="/static/indexer_status.js"></script>
 <script>
 // Put the "Last full run …" line (injected by indexer_status.js) on its own full-width line.

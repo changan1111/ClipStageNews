@@ -42,7 +42,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import requests
-from fastapi import Body, Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -51,7 +51,7 @@ from starlette.concurrency import run_in_threadpool
 import clipstage_dotenv  # noqa: F401  (loads .env first - must stay above the imports below)
 import store
 from search_backend import HL_END as _HL_END, HL_START as _HL_START, backend_name, get_backend
-from clipstage_config import (BASE_DIR, COLLECTION, FFMPEG, INDEX_STOP_FILE, IS_WINDOWS,
+from clipstage_config import (BASE_DIR, COLLECTION, FFMPEG, FFPROBE, INDEX_STOP_FILE, IS_WINDOWS,
                               LINK_MODE as _CFG_LINK_MODE, SCAN_VOLUMES, STAGING_PATH, STATIC_DIR,
                               THUMB_DIR, VOLUMES_ROOT, clip_uid, detached_popen_kwargs, norm_path,
                               pid_alive, process_cmdline, terminate_process_tree)
@@ -960,20 +960,185 @@ def check_conflicts(payload: dict = Body(...), who: Who = Depends(get_who)):
     return {"has_conflicts": bool(conflicts), "conflicts": conflicts}
 
 
-# ── THUMBNAIL ─────────────────────────────────────────────────────────────────
+_FFMPEG_BIN = FFMPEG        # CLIPSTAGE_FFMPEG override -> PATH -> Homebrew folders (see clipstage_config)
+
+
+# ── THUMBNAIL (on demand) ─────────────────────────────────────────────────────
+# A thumbnail is made the first time a browser asks for it, then cached in THUMB_DIR (the same
+# <uid>.jpg files generate_thumbs.py writes - the nightly job and this endpoint share one cache).
+#   * only clips that are visible in the index can be rendered (a client cannot name a file)
+#   * at most CLIPSTAGE_THUMB_WORKERS ffmpeg processes run at once, so a page full of new clips
+#     cannot hammer the NAS; a request that waits too long gets 503 and the UI retries
+#   * the same clip requested twice at once is rendered once
+#   * a clip ffmpeg cannot read is remembered in <uid>.fail and not retried for
+#     CLIPSTAGE_THUMB_RETRY_DAYS (same marker generate_thumbs.py uses)
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+THUMB_WORKERS = max(1, _env_int("CLIPSTAGE_THUMB_WORKERS", 4))
+THUMB_TIMEOUT = max(5, _env_int("CLIPSTAGE_THUMB_TIMEOUT", 30))
+THUMB_RETRY_DAYS = max(0, _env_int("CLIPSTAGE_THUMB_RETRY_DAYS", 7))
+THUMB_QUEUE_WAIT = 8            # seconds a request waits for a free ffmpeg slot before 503
+SCRUB_FRAMES = 12               # frames in a hover-scrub strip (the UI uses the same number)
+SCRUB_TIMEOUT = max(THUMB_TIMEOUT, 60)
+SCRUB_DIR = THUMB_DIR / "scrub"
+
+_THUMB_SLOTS = threading.BoundedSemaphore(THUMB_WORKERS)
+_UID_LOCKS: dict = {}
+_UID_LOCKS_GUARD = threading.Lock()
+_THUMB_VF = "scale=320:180:force_original_aspect_ratio=increase,crop=320:180,setsar=1"
+_THUMB_HEADERS = {"Cache-Control": "private, max-age=86400"}
+
+
+def _uid_lock(key: str) -> threading.Lock:
+    with _UID_LOCKS_GUARD:
+        if len(_UID_LOCKS) > 2000:
+            _UID_LOCKS.clear()
+        return _UID_LOCKS.setdefault(key, threading.Lock())
+
+
+def _nonempty(p: Path) -> bool:
+    try:
+        return p.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _recent_fail(p: Path) -> bool:
+    try:
+        return time.time() - p.stat().st_mtime < THUMB_RETRY_DAYS * 86400
+    except OSError:
+        return False
+
+
+def _run_ffmpeg_image(cmd_args: list, tmp: Path, dst: Path, timeout: int) -> bool:
+    """Run ffmpeg into tmp, then atomically rename to dst. True if a non-empty image was made."""
+    try:
+        r = subprocess.run([_FFMPEG_BIN, "-nostdin", "-v", "error", *cmd_args, "-y", "-f", "image2", str(tmp)],
+                           capture_output=True, timeout=timeout)
+        if r.returncode == 0 and _nonempty(tmp):
+            os.replace(tmp, dst)
+            return True
+        return False
+    except Exception:
+        return False
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _clip_source(uid: str) -> str:
+    """Path of a visible, existing clip - or an HTTP error."""
+    doc = _get_doc(uid)
+    if not doc or doc.get("hidden"):
+        raise HTTPException(status_code=404, detail="Clip not found")
+    path = doc.get("path", "")
+    if not path or not Path(path).exists():
+        raise HTTPException(status_code=404, detail="File not found on disk")      # unmounted != failed
+    return path
+
+
+def _doc_seconds(uid: str) -> float:
+    """Clip length in seconds: from the index ('HH:MM:SS'), else ffprobe."""
+    doc = _get_doc(uid) or {}
+    m = re.fullmatch(r"(\d+):(\d{2}):(\d{2})", str(doc.get("duration", "")).strip())
+    if m:
+        secs = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+        if secs > 0:
+            return float(secs)
+    if FFPROBE and doc.get("path"):
+        try:
+            r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration",
+                                "-of", "default=nw=1:nk=1", doc["path"]],
+                               capture_output=True, text=True, timeout=15)
+            return max(0.0, float(r.stdout.strip()))
+        except Exception:
+            pass
+    return 0.0
+
+
+def _render_cached(uid: str, dst: Path, fail: Path, build, timeout: int):
+    """Shared on-demand pipeline for thumbnails and scrub strips."""
+    if _nonempty(dst):
+        return FileResponse(str(dst), media_type="image/jpeg", headers=_THUMB_HEADERS)
+    if not _FFMPEG_BIN:
+        raise HTTPException(status_code=404, detail="ffmpeg not available")
+    if _recent_fail(fail):
+        raise HTTPException(status_code=404, detail="Thumbnail not available for this clip")
+    src = _clip_source(uid)
+    with _uid_lock(str(dst)):
+        if _nonempty(dst):                                   # another request just made it
+            return FileResponse(str(dst), media_type="image/jpeg", headers=_THUMB_HEADERS)
+        if not _THUMB_SLOTS.acquire(timeout=THUMB_QUEUE_WAIT):
+            raise HTTPException(status_code=503, detail="Busy - retry shortly", headers={"Retry-After": "3"})
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(f"{dst.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+            ok = build(src, tmp, dst, timeout)
+        finally:
+            _THUMB_SLOTS.release()
+        if ok:
+            try:
+                fail.unlink()
+            except OSError:
+                pass
+            return FileResponse(str(dst), media_type="image/jpeg", headers=_THUMB_HEADERS)
+        try:
+            fail.write_text(str(int(time.time())))
+        except OSError:
+            pass
+        raise HTTPException(status_code=404, detail="Could not read a frame from this clip")
+
+
+def _build_thumb(src: str, tmp: Path, dst: Path, timeout: int) -> bool:
+    for seek in ("3", "0"):                                  # short clips have no frame at 3 s
+        if _run_ffmpeg_image(["-ss", seek, "-i", src, "-frames:v", "1", "-vf", _THUMB_VF, "-q:v", "5"],
+                             tmp, dst, timeout):
+            return True
+    return False
+
 
 @app.get("/thumb/{uid}")
 def get_thumb(uid: str, who: Who = Depends(get_who)):
     if not _valid_uid(uid):
         raise HTTPException(status_code=400, detail="Invalid uid")
-    thumb = THUMB_DIR / f"{uid}.jpg"
-    try:
-        ok = thumb.stat().st_size > 0
-    except OSError:
-        ok = False
-    if not ok:
-        raise HTTPException(status_code=404, detail="Thumbnail not found")
-    return FileResponse(str(thumb), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+    return _render_cached(uid, THUMB_DIR / f"{uid}.jpg", THUMB_DIR / f"{uid}.fail", _build_thumb, THUMB_TIMEOUT)
+
+
+# ── SCRUB STRIP (hover-scrub in the grid / list) ──────────────────────────────
+# One JPEG per clip: SCRUB_FRAMES small frames side by side, evenly spread over the clip.
+# The browser downloads it once on first hover, then moving the mouse just shifts which part
+# of the strip is shown - no further requests.
+
+def _build_scrub(uid: str):
+    def build(src: str, tmp: Path, dst: Path, timeout: int) -> bool:
+        dur = _doc_seconds(uid)
+        if dur <= 0:
+            return False
+        n = SCRUB_FRAMES
+        args, chains = [], []
+        for i in range(n):
+            t = max(0.0, min(dur * (i + 0.5) / n, dur - 0.5))
+            args += ["-ss", f"{t:.2f}", "-i", src]
+            chains.append(f"[{i}:v:0]scale=192:108:force_original_aspect_ratio=increase,crop=192:108,setsar=1[v{i}]")
+        graph = ";".join(chains) + ";" + "".join(f"[v{i}]" for i in range(n)) + f"hstack=inputs={n}[o]"
+        return _run_ffmpeg_image([*args, "-filter_complex", graph, "-map", "[o]", "-frames:v", "1", "-q:v", "6"],
+                                 tmp, dst, timeout)
+    return build
+
+
+@app.get("/scrub/{uid}")
+def get_scrub(uid: str, who: Who = Depends(get_who)):
+    if not _valid_uid(uid):
+        raise HTTPException(status_code=400, detail="Invalid uid")
+    return _render_cached(uid, SCRUB_DIR / f"{uid}.jpg", SCRUB_DIR / f"{uid}.fail", _build_scrub(uid), SCRUB_TIMEOUT)
 
 
 # ── STAGE ─────────────────────────────────────────────────────────────────────
@@ -1189,12 +1354,12 @@ setTimeout(() => location.reload(), 10000);
 
 # ── VIDEO STREAM (preview) ────────────────────────────────────────────────────
 
-_FFMPEG_BIN = FFMPEG        # CLIPSTAGE_FFMPEG override -> PATH -> Homebrew folders (see clipstage_config)
 _STREAM_SLOTS = threading.BoundedSemaphore(MAX_STREAMS)
 
 
 @app.get("/stream/{uid}")
-def stream_clip(uid: str, who: Who = Depends(get_who)):
+def stream_clip(uid: str, start: float = Query(0, ge=0, le=86400), who: Who = Depends(get_who)):
+    """Preview (first 5 minutes from `start` seconds - the UI passes the hover-scrub position)."""
     if not _valid_uid(uid):
         raise HTTPException(status_code=400, detail="Invalid uid")
     if not _FFMPEG_BIN:
@@ -1209,7 +1374,8 @@ def stream_clip(uid: str, who: Who = Depends(get_who)):
         raise HTTPException(status_code=429, detail=f"{MAX_STREAMS} previews are already playing — try again shortly")
 
     def generate():
-        cmd = [_FFMPEG_BIN, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", clip_path,
+        seek = ["-ss", f"{start:.2f}"] if start > 0 else []
+        cmd = [_FFMPEG_BIN, "-hide_banner", "-loglevel", "error", "-nostdin", *seek, "-i", clip_path,
                "-t", "300", "-vf", "scale=1280:-2",
                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
                "-c:a", "aac", "-b:a", "128k",
